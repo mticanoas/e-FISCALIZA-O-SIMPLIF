@@ -1,0 +1,63 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Fiscalização de Limpeza Urbana – Canoas</title>
+    <meta name="description" content="Aplicativo de apoio aos fiscais da Limpeza Urbana da Prefeitura Municipal de Canoas/RS (SMSZU) para registro de ocorrências, fiscalização de descarte irregular de resíduos, documentação fotográfica, localização geográfica e emissão dos documentos administrativos pertinentes.">
+    <meta property="og:title" content="Fiscalização de Limpeza Urbana – Canoas">
+    <meta property="og:description" content="Aplicativo de apoio aos fiscais da Limpeza Urbana da Prefeitura Municipal de Canoas/RS (SMSZU) para registro de ocorrências, fiscalização de descarte irregular de resíduos, documentação fotográfica, localização geográfica e emissão dos documentos administrativos pertinentes.">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        darkMode: 'class',
+        theme: {
+          extend: {
+            colors: {
+              dark: {
+                bg: '#0f172a',
+                card: '#1e293b',
+                border: '#334155'
+              }
+            }
+          }
+        }
+      }
+    </script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            transition: background-color 0.3s ease, color 0.3s ease;
+        }
+        @media print {
+            .no-print {
+                display: none !important;
+            }
+        }
+        .signature-canvas {
+            background-color: white;
+        }
+        .dark .signature-canvas {
+            background-color: #f8fafc; /* Manter fundo claro para assinatura ser visível em preto */
+        }
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "react/": "https://esm.sh/react@^19.2.3/",
+    "react": "https://esm.sh/react@^19.2.3",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
+    "lucide-react": "https://esm.sh/lucide-react@^0.562.0",
+    "jspdf": "https://esm.sh/jspdf@^4.0.0",
+    "react-signature-canvas": "https://esm.sh/react-signature-canvas@^1.1.0-alpha.2"
+  }
+}
+</script>
+</head>
+<body class="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div id="root"></div>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>

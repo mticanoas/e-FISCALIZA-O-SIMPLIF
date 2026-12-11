@@ -1,0 +1,11 @@
+{
+  "name": "Fiscalização Canoas - Descarte Irregular - DESENVOLVIMENTO",
+  "description": "Aplicativo de apoio aos fiscais da Limpeza Urbana da Prefeitura Municipal de Canoas/RS (SMSZU) para registro de ocorrências, fiscalização de descarte irregular de resíduos, cumprimento das normas municipais de limpeza urbana, documentação fotográfica, localização geográfica e emissão dos documentos administrativos pertinentes.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
