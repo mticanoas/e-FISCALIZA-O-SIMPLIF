@@ -89,6 +89,14 @@ function normalizeRecord(raw: unknown): InfractionRecord | null {
     emailDispatchStatus: r.emailDispatchStatus,
     emailDispatchedAt: r.emailDispatchedAt,
     emailDispatchedTo: r.emailDispatchedTo,
+    hasVehicleInvolved:
+      typeof r.hasVehicleInvolved === 'boolean' ? r.hasVehicleInvolved : undefined,
+    vehiclePlate: typeof r.vehiclePlate === 'string' ? r.vehiclePlate : undefined,
+    vehicleBrand: typeof r.vehicleBrand === 'string' ? r.vehicleBrand : undefined,
+    vehicleModel: typeof r.vehicleModel === 'string' ? r.vehicleModel : undefined,
+    vehicleColor: typeof r.vehicleColor === 'string' ? r.vehicleColor : undefined,
+    vehicleType: typeof r.vehicleType === 'string' ? r.vehicleType : undefined,
+    vehicleCityState: typeof r.vehicleCityState === 'string' ? r.vehicleCityState : undefined,
   };
 }
 

@@ -3,6 +3,7 @@ import {
   InfractionRecord,
   InfractionStatus,
   WasteType,
+  VehicleType,
   Attachment,
   LEGAL_ITEMS,
   FiscalProfile,
@@ -27,16 +28,21 @@ import {
   ExternalLink,
   Image as ImageIcon,
   ZoomIn,
+  ZoomOut,
   Undo2,
   UserCheck,
   Zap,
   ClipboardList,
   AlertCircle,
   Loader2,
+  Eye,
+  Truck,
+  FileDown,
 } from 'lucide-react';
 import { storageService, StorageResult } from '../services/storageService';
 import { geminiService } from '../services/geminiService';
 import { processImageFile } from '../services/imageService';
+import { pdfService } from '../services/pdfService';
 import SignatureCanvas from 'react-signature-canvas';
 
 interface InfractionFormProps {
@@ -93,6 +99,16 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             ? initialData.regularizationDeadlineDate.trim()
             : undefined,
         regularizationDeadlineDays: initialData.regularizationDeadlineDays,
+        hasVehicleInvolved:
+          typeof initialData.hasVehicleInvolved === 'boolean'
+            ? initialData.hasVehicleInvolved
+            : false,
+        vehiclePlate: initialData.vehiclePlate || '',
+        vehicleBrand: initialData.vehicleBrand || '',
+        vehicleModel: initialData.vehicleModel || '',
+        vehicleColor: initialData.vehicleColor || '',
+        vehicleType: initialData.vehicleType || '',
+        vehicleCityState: initialData.vehicleCityState || '',
         timestamp: initialData.timestamp || new Date().toISOString(),
         fiscalName: initialData.fiscalName || activeProfile?.name || '',
         fiscalMatricula: initialData.fiscalMatricula || activeProfile?.matricula || '',
@@ -109,6 +125,13 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
       infratorPhone: '',
       infratorEmail: '',
       infratorUnidentified: false,
+      hasVehicleInvolved: false,
+      vehiclePlate: '',
+      vehicleBrand: '',
+      vehicleModel: '',
+      vehicleColor: '',
+      vehicleType: '',
+      vehicleCityState: '',
       location: '',
       selectedLegalItems: [],
       selectedWasteTypes: [],
@@ -165,10 +188,134 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [fiscalSavedToast, setFiscalSavedToast] = useState<string | null>(null);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [previewPdf, setPreviewPdf] = useState<{
+    url: string;
+    blob: Blob;
+    fileName: string;
+    recordId: string;
+  } | null>(null);
+  const [previewPages, setPreviewPages] = useState<
+    Array<{ pageNumber: number; width: number; height: number; dataUrl: string }>
+  >([]);
+  const [previewZoom, setPreviewZoom] = useState<number>(1);
+  const [isRenderingPreview, setIsRenderingPreview] = useState<boolean>(false);
+  const [previewRenderError, setPreviewRenderError] = useState<string | null>(null);
 
   const signatureRef = useRef<SignatureCanvas | null>(null);
   const rubricaRef = useRef<SignatureCanvas | null>(null);
   const formTopRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewPdf?.url) {
+        URL.revokeObjectURL(previewPdf.url);
+      }
+    };
+  }, [previewPdf]);
+
+  useEffect(() => {
+    if (!previewPdf?.blob) {
+      setPreviewPages([]);
+      setIsRenderingPreview(false);
+      setPreviewRenderError(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const renderPdfPages = async () => {
+      setIsRenderingPreview(true);
+      setPreviewRenderError(null);
+      setPreviewPages([]);
+
+      try {
+        const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
+        try {
+          const workerModule = await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url');
+          pdfjsLib.GlobalWorkerOptions.workerSrc = workerModule.default;
+        } catch {
+          // Caso o carregamento via ?url falhe, tenta disponibilizar o worker no thread principal
+          await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs');
+        }
+
+        const arrayBuffer = await previewPdf.blob.arrayBuffer();
+        const bytes = new Uint8Array(arrayBuffer);
+
+        let loadingTask = pdfjsLib.getDocument({
+          data: bytes,
+          standardFontDataUrl: '/pdfjs-standard-fonts/',
+        });
+        let pdfDoc;
+        try {
+          pdfDoc = await loadingTask.promise;
+        } catch {
+          await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs');
+          loadingTask = pdfjsLib.getDocument({
+            data: new Uint8Array(arrayBuffer),
+            standardFontDataUrl: '/pdfjs-standard-fonts/',
+          });
+          pdfDoc = await loadingTask.promise;
+        }
+
+        const rendered: Array<{
+          pageNumber: number;
+          width: number;
+          height: number;
+          dataUrl: string;
+        }> = [];
+        const renderScale = 2;
+
+        for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum += 1) {
+          if (cancelled) break;
+          const page = await pdfDoc.getPage(pageNum);
+          const viewport = page.getViewport({ scale: renderScale });
+
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.ceil(viewport.width);
+          canvas.height = Math.ceil(viewport.height);
+
+          const renderTask = page.render({
+            canvas,
+            viewport,
+          });
+          await renderTask.promise;
+
+          rendered.push({
+            pageNumber: pageNum,
+            width: viewport.width,
+            height: viewport.height,
+            dataUrl: canvas.toDataURL('image/png'),
+          });
+
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+
+        await loadingTask.destroy();
+
+        if (!cancelled) {
+          setPreviewPages(rendered);
+        }
+      } catch (err) {
+        console.error('Erro ao renderizar pré-visualização do PDF:', err);
+        if (!cancelled) {
+          setPreviewRenderError(
+            'Não foi possível renderizar a pré-visualização em tela. Utilize o botão "Baixar PDF" abaixo para abrir o arquivo.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setIsRenderingPreview(false);
+        }
+      }
+    };
+
+    renderPdfPages();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [previewPdf]);
 
   // Salvamento automático contínuo de rascunho para prevenir perda de dados
   useEffect(() => {
@@ -230,6 +377,12 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
         return {
           ...prev,
           regularizationDeadlineDate: trimmed || undefined,
+        };
+      }
+      if (name === 'vehiclePlate') {
+        return {
+          ...prev,
+          vehiclePlate: value.toUpperCase(),
         };
       }
       return {
@@ -538,6 +691,25 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
       emailDispatchStatus: formData.emailDispatchStatus,
       emailDispatchedAt: formData.emailDispatchedAt,
       emailDispatchedTo: formData.emailDispatchedTo,
+      hasVehicleInvolved: Boolean(formData.hasVehicleInvolved),
+      vehiclePlate: formData.hasVehicleInvolved
+        ? formData.vehiclePlate?.trim().toUpperCase() || undefined
+        : undefined,
+      vehicleBrand: formData.hasVehicleInvolved
+        ? formData.vehicleBrand?.trim() || undefined
+        : undefined,
+      vehicleModel: formData.hasVehicleInvolved
+        ? formData.vehicleModel?.trim() || undefined
+        : undefined,
+      vehicleColor: formData.hasVehicleInvolved
+        ? formData.vehicleColor?.trim() || undefined
+        : undefined,
+      vehicleType: formData.hasVehicleInvolved
+        ? formData.vehicleType?.trim() || undefined
+        : undefined,
+      vehicleCityState: formData.hasVehicleInvolved
+        ? formData.vehicleCityState?.trim() || undefined
+        : undefined,
       location: formData.location?.trim() || '',
       latitude: formData.latitude,
       longitude: formData.longitude,
@@ -611,6 +783,14 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
       return;
     }
 
+    if (formData.hasVehicleInvolved === true && !formData.vehiclePlate?.trim()) {
+      if (mode === 'complete') {
+        setStep(1);
+      }
+      scrollToError('Informe a placa do veículo envolvido na infração.');
+      return;
+    }
+
     // Captura assinatura atual do canvas caso ainda não tenha disparado onEnd
     let currentSignature = signatureData;
     if (!currentSignature && signatureRef.current && !signatureRef.current.isEmpty()) {
@@ -636,6 +816,55 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
 
     storageService.clearWorkingDraft();
     setIsDirty(false);
+  };
+
+  const closePreviewPDF = () => {
+    setPreviewPdf((prev) => {
+      if (prev?.url) {
+        URL.revokeObjectURL(prev.url);
+      }
+      return null;
+    });
+    setPreviewPages([]);
+    setPreviewRenderError(null);
+  };
+
+  const handlePreviewPDF = () => {
+    setValidationError(null);
+
+    if (formData.hasVehicleInvolved === true && !formData.vehiclePlate?.trim()) {
+      if (mode === 'complete') {
+        setStep(1);
+      }
+      scrollToError('Informe a placa do veículo envolvido na infração antes de visualizar.');
+      return;
+    }
+
+    let previewSignature = signatureData;
+    if (!previewSignature && signatureRef.current && !signatureRef.current.isEmpty()) {
+      previewSignature = signatureRef.current.toDataURL('image/png');
+    }
+
+    const previewRecord: InfractionRecord = {
+      ...buildRecordObject(formData.status || InfractionStatus.DRAFT),
+      signature: previewSignature,
+    };
+
+    const { blob, fileName } = pdfService.createPDFBlob(previewRecord);
+    const objectUrl = URL.createObjectURL(blob);
+    setPreviewZoom(1);
+
+    setPreviewPdf((prev) => {
+      if (prev?.url) {
+        URL.revokeObjectURL(prev.url);
+      }
+      return {
+        url: objectUrl,
+        blob,
+        fileName,
+        recordId: previewRecord.id,
+      };
+    });
   };
 
   const handleRequestCancel = () => {
@@ -1104,6 +1333,201 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
     </div>
   );
 
+  const renderVehicleSection = () => {
+    const vehicleTypeOptions = Object.values(VehicleType).filter(
+      (vt) => vt !== VehicleType.NONE
+    );
+    const hasVehicle = formData.hasVehicleInvolved === true;
+    const noVehicle = formData.hasVehicleInvolved === false;
+
+    return (
+      <div className="space-y-4 bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
+        <div className="space-y-2">
+          <label className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wide flex items-center">
+            <Truck className="w-4 h-4 mr-1.5 text-blue-700 dark:text-blue-400 shrink-0" />
+            EXISTE VEÍCULO ENVOLVIDO NO COMETIMENTO DA INFRAÇÃO?
+          </label>
+
+          <div className="grid grid-cols-2 gap-3 max-w-sm">
+            <button
+              type="button"
+              aria-pressed={hasVehicle}
+              onClick={() => {
+                markDirty();
+                setFormData((prev) => ({
+                  ...prev,
+                  hasVehicleInvolved: true,
+                }));
+              }}
+              className={`min-h-[46px] px-4 py-2.5 rounded-xl font-black text-sm border-2 transition-all ${
+                hasVehicle
+                  ? 'bg-blue-700 border-blue-700 text-white shadow-sm'
+                  : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:border-blue-400'
+              }`}
+            >
+              SIM
+            </button>
+            <button
+              type="button"
+              aria-pressed={noVehicle}
+              onClick={() => {
+                markDirty();
+                setFormData((prev) => ({
+                  ...prev,
+                  hasVehicleInvolved: false,
+                }));
+              }}
+              className={`min-h-[46px] px-4 py-2.5 rounded-xl font-black text-sm border-2 transition-all ${
+                noVehicle
+                  ? 'bg-slate-700 dark:bg-slate-600 border-slate-700 dark:border-slate-500 text-white shadow-sm'
+                  : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:border-slate-400'
+              }`}
+            >
+              NÃO
+            </button>
+          </div>
+        </div>
+
+        {hasVehicle && (
+          <div className="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-700 animate-in fade-in duration-150">
+            <p className="text-[11px] text-slate-600 dark:text-slate-400">
+              Os dados do veículo são independentes da identificação do notificado/infrator e não presumem autoria ou propriedade.
+            </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+                  Placa do veículo *
+                </label>
+                <input
+                  name="vehiclePlate"
+                  value={formData.vehiclePlate || ''}
+                  onChange={handleChange}
+                  className={`${inputBaseClass} uppercase`}
+                  placeholder="ABC1D23 ou ABC-1234"
+                  maxLength={10}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+                  Tipo de veículo
+                </label>
+                <select
+                  name="vehicleType"
+                  value={formData.vehicleType || ''}
+                  onChange={handleChange}
+                  className={inputBaseClass}
+                >
+                  <option value="">Selecione (opcional)</option>
+                  {vehicleTypeOptions.map((vt) => (
+                    <option key={vt} value={vt}>
+                      {vt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+                  Marca
+                </label>
+                <input
+                  name="vehicleBrand"
+                  value={formData.vehicleBrand || ''}
+                  onChange={handleChange}
+                  className={inputBaseClass}
+                  placeholder="Opcional (ex.: Ford)"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+                  Modelo
+                </label>
+                <input
+                  name="vehicleModel"
+                  value={formData.vehicleModel || ''}
+                  onChange={handleChange}
+                  className={inputBaseClass}
+                  placeholder="Opcional (ex.: Cargo)"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+                  Cor
+                </label>
+                <input
+                  name="vehicleColor"
+                  value={formData.vehicleColor || ''}
+                  onChange={handleChange}
+                  className={inputBaseClass}
+                  placeholder="Opcional (ex.: Branca)"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+                Município/UF de registro
+              </label>
+              <input
+                name="vehicleCityState"
+                value={formData.vehicleCityState || ''}
+                onChange={handleChange}
+                className={inputBaseClass}
+                placeholder="Opcional (ex.: Canoas/RS)"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderRegularizationDeadlineSection = () => (
+    <div className="space-y-2 bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label
+          htmlFor="regularizationDeadlineDate"
+          className="text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wide flex items-center"
+        >
+          <Calendar className="w-4 h-4 mr-1.5 text-blue-700 dark:text-blue-400 shrink-0" />
+          PRAZO PARA REGULARIZAÇÃO DA INFRAÇÃO PELO NOTIFICADO
+        </label>
+        {formData.regularizationDeadlineDate && (
+          <button
+            type="button"
+            onClick={() => {
+              markDirty();
+              setFormData((prev) => ({
+                ...prev,
+                regularizationDeadlineDate: undefined,
+              }));
+            }}
+            className="min-h-[34px] px-2.5 py-1 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg border border-rose-200 dark:border-rose-900/50"
+          >
+            Limpar data
+          </button>
+        )}
+      </div>
+      <input
+        id="regularizationDeadlineDate"
+        type="date"
+        name="regularizationDeadlineDate"
+        value={formData.regularizationDeadlineDate || ''}
+        onChange={handleChange}
+        className={inputBaseClass}
+      />
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        Opcional. Selecione no calendário uma data-limite somente quando houver prazo concedido pelo fiscal (sem prazo padrão automático).
+      </p>
+    </div>
+  );
+
   const renderFiscalAndSignatureSection = () => (
     <div className="space-y-6">
       <div className="bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl p-4 space-y-4">
@@ -1569,18 +1993,34 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
                 )}
               </section>
 
-              {/* 6. Rubrica do Notificado (Ciência) */}
+              {/* 6. Veículo envolvido na infração */}
               <section className="space-y-3">
                 <h3 className="text-sm font-black text-blue-700 dark:text-blue-400 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800 pb-2">
-                  6. Rubrica do Notificado (Ciência)
+                  6. Veículo Envolvido
+                </h3>
+                {renderVehicleSection()}
+              </section>
+
+              {/* 7. Prazo para regularização da infração pelo notificado */}
+              <section className="space-y-3">
+                <h3 className="text-sm font-black text-blue-700 dark:text-blue-400 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800 pb-2">
+                  7. Prazo para Regularização da Infração pelo Notificado
+                </h3>
+                {renderRegularizationDeadlineSection()}
+              </section>
+
+              {/* 8. Rubrica do Notificado (Ciência) */}
+              <section className="space-y-3">
+                <h3 className="text-sm font-black text-blue-700 dark:text-blue-400 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800 pb-2">
+                  8. Rubrica do Notificado (Ciência)
                 </h3>
                 {renderNotificadoRubricaSection()}
               </section>
 
-              {/* 7. Identificação do Fiscal e Assinatura */}
+              {/* 9. Identificação do Fiscal e Assinatura */}
               <section className="space-y-3">
                 <h3 className="text-sm font-black text-blue-700 dark:text-blue-400 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800 pb-2">
-                  7. Identificação e Assinatura do Fiscal *
+                  9. Identificação e Assinatura do Fiscal *
                 </h3>
                 {renderFiscalAndSignatureSection()}
               </section>
@@ -1589,10 +2029,11 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             <div>
               {renderStepIndicator()}
 
-              {/* Step 1: Identificação do Notificado */}
+              {/* Step 1: Identificação do Notificado e Veículo */}
               {step === 1 && (
                 <div className="space-y-5 animate-in fade-in duration-200">
                   {renderInfratorFields()}
+                  {renderVehicleSection()}
                 </div>
               )}
 
@@ -1614,38 +2055,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
               {/* Step 4: Finalização */}
               {step === 4 && (
                 <div className="space-y-6 animate-in fade-in duration-200">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
-                        Prazo para Regularização (Opcional)
-                      </label>
-                      {formData.regularizationDeadlineDate && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            markDirty();
-                            setFormData((prev) => ({
-                              ...prev,
-                              regularizationDeadlineDate: undefined,
-                            }));
-                          }}
-                          className="text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 underline"
-                        >
-                          Limpar data
-                        </button>
-                      )}
-                    </div>
-                    <input
-                      type="date"
-                      name="regularizationDeadlineDate"
-                      value={formData.regularizationDeadlineDate || ''}
-                      onChange={handleChange}
-                      className={inputBaseClass}
-                    />
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Opcional. Informe uma data apenas quando houver prazo definido pelo fiscal.
-                    </p>
-                  </div>
+                  {renderRegularizationDeadlineSection()}
                   {renderPhotosSection()}
                   {renderNotificadoRubricaSection()}
                   {renderFiscalAndSignatureSection()}
@@ -1657,7 +2067,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
 
         {/* Barra de ações fixa no rodapé em mobile / normal em desktop */}
         <div className="bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 p-4 sm:p-6 flex flex-wrap justify-between items-center gap-2 sticky bottom-0 z-30 shadow-inner">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={
@@ -1686,6 +2096,15 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
               className="min-h-[46px] px-4 py-2.5 bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200 font-bold rounded-xl hover:bg-amber-200 dark:hover:bg-amber-900/60 transition-all active:scale-95 text-xs sm:text-sm"
             >
               Salvar Rascunho
+            </button>
+
+            <button
+              type="button"
+              onClick={handlePreviewPDF}
+              className="min-h-[46px] px-4 py-2.5 bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 border border-blue-300 dark:border-blue-700 font-black rounded-xl hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-all active:scale-95 flex items-center gap-1.5 text-xs sm:text-sm"
+            >
+              <Eye className="w-4 h-4" />
+              VISUALIZAR NOTIFICAÇÃO
             </button>
           </div>
 
@@ -1790,6 +2209,142 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
               >
                 Descartar alterações
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal de pré-visualização da Notificação antes da finalização (renderizado em canvas sem iframe/pop-up) */}
+      {previewPdf && (
+        <div
+          className="fixed inset-0 z-[115] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+          onClick={closePreviewPDF}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-4xl h-[92vh] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-700"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-blue-700 px-4 sm:px-5 py-3 text-white flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Eye className="w-5 h-5 shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold truncate">
+                    Pré-visualização — Notificação Nº {previewPdf.recordId}
+                  </h3>
+                  <p className="text-[11px] text-blue-100">
+                    Documento não finalizado. Nenhum registro foi gravado ou emitido em definitivo.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {previewPages.length > 0 && (
+                  <div className="flex items-center bg-blue-800/80 rounded-lg p-0.5 mr-1">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(1))))}
+                      className="min-w-[34px] min-h-[34px] p-1 hover:bg-white/15 rounded-md flex items-center justify-center"
+                      aria-label="Reduzir zoom"
+                      title="Reduzir zoom"
+                    >
+                      <ZoomOut className="w-4 h-4" />
+                    </button>
+                    <span className="px-1.5 text-[11px] font-bold tabular-nums">
+                      {Math.round(previewZoom * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewZoom((z) => Math.min(2, Number((z + 0.2).toFixed(1))))}
+                      className="min-w-[34px] min-h-[34px] p-1 hover:bg-white/15 rounded-md flex items-center justify-center"
+                      aria-label="Aumentar zoom"
+                      title="Aumentar zoom"
+                    >
+                      <ZoomIn className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={closePreviewPDF}
+                  className="min-w-[40px] min-h-[40px] p-1.5 hover:bg-white/20 rounded-full flex items-center justify-center"
+                  aria-label="Fechar pré-visualização"
+                  title="Fechar pré-visualização"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 bg-slate-200 dark:bg-slate-950 overflow-auto p-3 sm:p-5">
+              {isRenderingPreview && (
+                <div className="h-full flex flex-col items-center justify-center gap-3 text-slate-600 dark:text-slate-300">
+                  <Loader2 className="w-8 h-8 animate-spin text-blue-700 dark:text-blue-400" />
+                  <p className="text-sm font-semibold">
+                    Renderizando pré-visualização do PDF...
+                  </p>
+                </div>
+              )}
+
+              {!isRenderingPreview && previewRenderError && (
+                <div className="max-w-md mx-auto my-8 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-xl p-5 text-center space-y-3 shadow">
+                  <AlertCircle className="w-8 h-8 text-amber-600 mx-auto" />
+                  <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    {previewRenderError}
+                  </p>
+                </div>
+              )}
+
+              {!isRenderingPreview && !previewRenderError && previewPages.length > 0 && (
+                <div className="flex flex-col items-center gap-4">
+                  {previewPages.map((page) => (
+                    <div
+                      key={page.pageNumber}
+                      className="bg-white shadow-lg border border-slate-300 dark:border-slate-700 rounded-sm overflow-hidden transition-all"
+                      style={{
+                        width: `${Math.round(previewZoom * 100)}%`,
+                        maxWidth: `${Math.round(794 * previewZoom)}px`,
+                      }}
+                    >
+                      <img
+                        src={page.dataUrl}
+                        alt={`Página ${page.pageNumber} da pré-visualização da Notificação Nº ${previewPdf.recordId}`}
+                        className="w-full h-auto block select-none"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+              <a
+                href={previewPdf.url}
+                download={`Previa_${previewPdf.fileName}`}
+                className="min-h-[44px] px-4 py-2 bg-white dark:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-600"
+              >
+                <FileDown className="w-4 h-4" />
+                BAIXAR PDF
+              </a>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={closePreviewPDF}
+                  className="min-h-[44px] px-4 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-800 dark:text-slate-100 rounded-xl font-bold text-xs sm:text-sm flex items-center gap-1.5"
+                >
+                  <X className="w-4 h-4" />
+                  FECHAR PRÉ-VISUALIZAÇÃO
+                </button>
+
+                <button
+                  type="button"
+                  onClick={closePreviewPDF}
+                  className="min-h-[44px] px-5 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-black text-xs sm:text-sm flex items-center gap-1.5"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  VOLTAR AO FORMULÁRIO
+                </button>
+              </div>
             </div>
           </div>
         </div>

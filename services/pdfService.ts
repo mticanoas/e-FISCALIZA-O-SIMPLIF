@@ -265,6 +265,40 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
   }
   y += 3.5;
 
+  // Dados do Veículo Envolvido (exibido somente quando selecionado SIM no registro)
+  if (record.hasVehicleInvolved === true) {
+    drawSectionHeader(nextSectionNumber(), 'DADOS DO VEÍCULO ENVOLVIDO', 16);
+    drawTablePair(
+      'Placa',
+      record.vehiclePlate?.trim().toUpperCase() || 'Não informada',
+      'Tipo de veículo',
+      record.vehicleType?.trim() || 'Não informado'
+    );
+    drawTablePair(
+      'Marca',
+      record.vehicleBrand?.trim() || 'Não informada',
+      'Modelo',
+      record.vehicleModel?.trim() || 'Não informado'
+    );
+    drawTablePair(
+      'Cor',
+      record.vehicleColor?.trim() || 'Não informada',
+      'Município/UF',
+      record.vehicleCityState?.trim() || 'Não informado'
+    );
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.8);
+    doc.setTextColor(75, 85, 99);
+    ensureSpace(4.5);
+    doc.text(
+      'Registro descritivo do veículo observado no local, sem presunção de autoria ou vinculação automática de propriedade.',
+      margin,
+      y + 2.8
+    );
+    doc.setTextColor(0, 0, 0);
+    y += 5.5;
+  }
+
   // 2. ENQUADRAMENTO LEGAL DA INFRAÇÃO
   drawSectionHeader(nextSectionNumber(), 'ENQUADRAMENTO LEGAL DA INFRAÇÃO', 16);
   const legalIntro = doc.splitTextToSize(
@@ -473,7 +507,7 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
       subtitle: 'DEFESA PRÉVIA',
       paragraphs: [
         {
-          text: 'Fica o notificado ciente de que poderá apresentar Defesa Prévia à presente Notificação de Autuação, por escrito, dirigida ao Secretário Municipal de Serviços e Zeladoria Urbana, no prazo de 10 dias, a contar da lavratura desta Notificação.',
+          text: 'O prazo para apresentação da Defesa Prévia é de 10 (dez) dias, contados a partir da data do recebimento desta Notificação pelo notificado.',
         },
       ],
     },

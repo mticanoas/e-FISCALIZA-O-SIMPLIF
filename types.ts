@@ -93,6 +93,15 @@ export interface InfractionRecord {
   emailDispatchedAt?: string;
   emailDispatchedTo?: string;
 
+  // Veículo envolvido (distinto da identificação do notificado/infrator)
+  hasVehicleInvolved?: boolean;
+  vehiclePlate?: string;
+  vehicleBrand?: string;
+  vehicleModel?: string;
+  vehicleColor?: string;
+  vehicleType?: string;
+  vehicleCityState?: string;
+
   // Infraction Details
   location: string;
   latitude?: number;
