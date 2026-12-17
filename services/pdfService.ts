@@ -1,5 +1,20 @@
-import { jsPDF } from 'jspdf';
-import { Attachment, InfractionRecord, LEGAL_ITEMS, WasteType } from '../types';
+import { jsPDF, GState } from 'jspdf';
+import {
+  Attachment,
+  InfractionRecord,
+  InfractionStatus,
+  LEGAL_ITEMS,
+  WasteType,
+} from '../types';
+import {
+  classifyGeoAccuracy,
+  formatCurrencyBRL,
+  formatURMUnitBRL,
+} from '../utils/validation';
+
+export interface PDFGenerationOptions {
+  isDraftPreview?: boolean;
+}
 
 function detectImageFormat(dataUrl: string, mimeType?: string): 'JPEG' | 'PNG' | 'WEBP' {
   const lowerUrl = (dataUrl || '').slice(0, 40).toLowerCase();
@@ -64,21 +79,10 @@ export function formatRegularizationDateBR(dateStr?: string): string | null {
   return null;
 }
 
-function formatBRL(value: number): string {
-  return value.toLocaleString('pt-BR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-}
-
-function formatURMUnit(value: number): string {
-  return value.toLocaleString('pt-BR', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 4,
-  });
-}
-
-function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
+function buildOfficialPDFDocument(
+  record: InfractionRecord,
+  options: PDFGenerationOptions = {}
+): jsPDF {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -299,7 +303,7 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
     y += 5.5;
   }
 
-  // 2. ENQUADRAMENTO LEGAL DA INFRAÇÃO
+  // Enquadramento Legal da Infração (apresenta exclusivamente os incisos selecionados pelo fiscal)
   drawSectionHeader(nextSectionNumber(), 'ENQUADRAMENTO LEGAL DA INFRAÇÃO', 16);
   const legalIntro = doc.splitTextToSize(
     'Foi constatada infração às disposições da Lei Municipal nº 4.980/2005 (Código Municipal de Limpeza Urbana), art. 41, nos seguintes incisos:',
@@ -308,35 +312,50 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
   drawWrappedLines(legalIntro, margin, 3.6, 'normal', 7.8);
   y += 1.5;
 
-  LEGAL_ITEMS.forEach((item) => {
-    const isSelected = (record.selectedLegalItems || []).includes(item.id);
-    const text = `${item.id} – ${item.description} (Penalidade prevista: multa de ${item.penaltyURM} URMs – R$ ${item.penaltyBRL.toFixed(2)})`;
-    doc.setFont('helvetica', isSelected ? 'bold' : 'normal');
-    doc.setFontSize(7.4);
-    const splitText = doc.splitTextToSize(text, contentWidth - 7);
-    const itemHeight = Math.max(5.5, splitText.length * 3.25 + 1.5);
+  const selectedLegalRaw = new Set(
+    (record.selectedLegalItems || []).map((id) => String(id).trim())
+  );
+  const selectedLegalDetails = LEGAL_ITEMS.filter(
+    (item) => selectedLegalRaw.has(item.id) || selectedLegalRaw.has(`Inciso ${item.id}`)
+  );
 
-    ensureSpace(itemHeight);
+  if (selectedLegalDetails.length === 0) {
+    drawWrappedLines(
+      ['Nenhum inciso de enquadramento legal selecionado até o momento.'],
+      margin,
+      3.8,
+      'normal',
+      7.6
+    );
+  } else {
+    selectedLegalDetails.forEach((item) => {
+      const text = `Inciso ${item.id} – ${item.description} (Penalidade prevista: multa de ${item.penaltyURM} URMs – ${formatCurrencyBRL(item.penaltyBRL)})`;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.6);
+      const splitText = doc.splitTextToSize(text, contentWidth - 7);
+      const itemHeight = Math.max(5.8, splitText.length * 3.45 + 1.8);
 
-    doc.setDrawColor(80, 90, 100);
-    doc.rect(margin, y, 3.6, 3.6);
-    if (isSelected) {
+      ensureSpace(itemHeight);
+
+      doc.setDrawColor(0, 100, 180);
+      doc.rect(margin, y, 3.6, 3.6);
       doc.setFont('zapfdingbats', 'normal');
       doc.setFontSize(7.5);
+      doc.setTextColor(0, 100, 180);
       doc.text('4', margin + 0.55, y + 2.95);
-    }
 
-    doc.setTextColor(0, 0, 0);
-    doc.setFont('helvetica', isSelected ? 'bold' : 'normal');
-    doc.setFontSize(7.4);
-    splitText.forEach((line: string, idx: number) => {
-      doc.text(line, margin + 5.5, y + 2.8 + idx * 3.25);
+      doc.setTextColor(0, 0, 0);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.6);
+      splitText.forEach((line: string, idx: number) => {
+        doc.text(line, margin + 5.5, y + 2.8 + idx * 3.45);
+      });
+      y += itemHeight;
     });
-    y += itemHeight;
-  });
+  }
   y += 2.8;
 
-  // 3. LOCAL, DATA E HORA DA CONSTATAÇÃO
+  // Local, Data e Hora da Constatação
   drawSectionHeader(nextSectionNumber(), 'LOCAL, DATA E HORA DA CONSTATAÇÃO', 14);
   const parsedDate = record.timestamp ? new Date(record.timestamp) : new Date();
   const validDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
@@ -348,10 +367,13 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
     typeof record.longitude === 'number' &&
     Number.isFinite(record.latitude) &&
     Number.isFinite(record.longitude);
+  const geoAccuracyClass = classifyGeoAccuracy(record.geoAccuracy);
   const coordsValue = hasCoords
     ? `${record.latitude!.toFixed(6)}, ${record.longitude!.toFixed(6)}${
-        typeof record.geoAccuracy === 'number'
-          ? ` (precisão aprox. ${Math.round(record.geoAccuracy)} m)`
+        typeof record.geoAccuracy === 'number' && Number.isFinite(record.geoAccuracy)
+          ? ` (precisão aprox. ${Math.round(record.geoAccuracy)} m${
+              geoAccuracyClass ? ` — ${geoAccuracyClass.label}` : ''
+            })`
           : ''
       }`
     : 'Não capturadas';
@@ -419,45 +441,41 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
   ];
 
   const selectedWasteList = (record.selectedWasteTypes || []) as string[];
-  const wasteColGap = 6;
-  const wasteColWidth = (contentWidth - wasteColGap) / 2;
+  const selectedWasteItems = wasteTypes.filter(
+    (wt) => selectedWasteList.includes(wt.enumValue) || selectedWasteList.includes(wt.legacyKey)
+  );
 
-  for (let i = 0; i < wasteTypes.length; i += 2) {
-    const pair = wasteTypes.slice(i, i + 2);
-    doc.setFontSize(7.4);
-    const wrappedPair = pair.map((wt) => {
-      const isSelected =
-        selectedWasteList.includes(wt.enumValue) || selectedWasteList.includes(wt.legacyKey);
-      doc.setFont('helvetica', isSelected ? 'bold' : 'normal');
-      return {
-        isSelected,
-        lines: doc.splitTextToSize(wt.label, wasteColWidth - 6) as string[],
-      };
-    });
+  if (selectedWasteItems.length === 0) {
+    drawWrappedLines(
+      ['Nenhum tipo de resíduo selecionado até o momento.'],
+      margin,
+      3.8,
+      'normal',
+      7.6
+    );
+  } else {
+    selectedWasteItems.forEach((wt) => {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.6);
+      const lines = doc.splitTextToSize(wt.label, contentWidth - 7) as string[];
+      const rowHeight = Math.max(5.6, lines.length * 3.45 + 1.6);
+      ensureSpace(rowHeight);
 
-    const maxLines = Math.max(...wrappedPair.map((w) => w.lines.length));
-    const rowHeight = Math.max(5.5, maxLines * 3.3 + 1.4);
-    ensureSpace(rowHeight);
-
-    wrappedPair.forEach((item, colIdx) => {
-      const xPos = margin + colIdx * (wasteColWidth + wasteColGap);
-      doc.setDrawColor(80, 90, 100);
-      doc.rect(xPos, y, 3.6, 3.6);
-      if (item.isSelected) {
-        doc.setFont('zapfdingbats', 'normal');
-        doc.setFontSize(7.5);
-        doc.text('4', xPos + 0.55, y + 2.95);
-      }
+      doc.setDrawColor(0, 100, 180);
+      doc.rect(margin, y, 3.6, 3.6);
+      doc.setFont('zapfdingbats', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(0, 100, 180);
+      doc.text('4', margin + 0.55, y + 2.95);
 
       doc.setTextColor(0, 0, 0);
-      doc.setFont('helvetica', item.isSelected ? 'bold' : 'normal');
-      doc.setFontSize(7.4);
-      item.lines.forEach((line: string, lineIdx: number) => {
-        doc.text(line, xPos + 5.2, y + 2.8 + lineIdx * 3.3);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.6);
+      lines.forEach((line: string, lineIdx: number) => {
+        doc.text(line, margin + 5.5, y + 2.8 + lineIdx * 3.45);
       });
+      y += rowHeight;
     });
-
-    y += rowHeight;
   }
 
   y += 1.8;
@@ -474,37 +492,51 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
   drawWrappedLines(splitDesc, margin, 3.8, 'normal', 8);
   y += 3.5;
 
-  // Prazo para Regularização (exibido somente quando uma data for informada pelo fiscal)
+  // Prazo para Regularização (exibido somente quando uma data for informada pelo fiscal, com destaque discreto)
   const formattedDeadlineDate = formatRegularizationDateBR(record.regularizationDeadlineDate);
 
   if (formattedDeadlineDate) {
     const regText = `Prazo para regularização concedido para a Notificação Nº ${record.id}: até ${formattedDeadlineDate}, devendo o responsável remover os resíduos, realizar a limpeza do local e providenciar a destinação adequada.`;
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.8);
-    const splitReg = doc.splitTextToSize(regText, contentWidth);
-    drawSectionHeader(
-      nextSectionNumber(),
-      'PRAZO PARA REGULARIZAÇÃO',
-      splitReg.length * 3.6 + 2
-    );
-    drawWrappedLines(splitReg, margin, 3.6, 'normal', 7.8);
-    y += 3;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.9);
+    const splitReg = doc.splitTextToSize(regText, contentWidth - 7);
+    const boxHeight = splitReg.length * 3.7 + 5;
+
+    drawSectionHeader(nextSectionNumber(), 'PRAZO PARA REGULARIZAÇÃO', boxHeight + 2);
+    ensureSpace(boxHeight + 1);
+
+    doc.setFillColor(240, 246, 252);
+    doc.setDrawColor(180, 205, 230);
+    doc.rect(margin, y, contentWidth, boxHeight, 'FD');
+    doc.setFillColor(0, 100, 180);
+    doc.rect(margin, y, 1.8, boxHeight, 'F');
+
+    doc.setTextColor(15, 35, 66);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.9);
+    splitReg.forEach((line: string, idx: number) => {
+      doc.text(line, margin + 4.2, y + 4.2 + idx * 3.7);
+    });
+    doc.setTextColor(0, 0, 0);
+    y += boxHeight + 3.2;
   }
 
   // Orientações ao Notificado (numeração sequencial contínua e subitens vinculados ao tópico)
   const orientacoesSectionNum = nextSectionNumber();
-  drawSectionHeader(orientacoesSectionNum, 'ORIENTAÇÕES AO NOTIFICADO', 14);
+  drawSectionHeader(orientacoesSectionNum, 'ORIENTAÇÕES AO NOTIFICADO', 16);
 
   const penaltySummary = computePenaltySummary(record.selectedLegalItems || []);
-  const formattedUrmValue = formatURMUnit(penaltySummary.urmUnitValue);
-  const formattedTotalBRL = formatBRL(penaltySummary.totalBRL);
+  const formattedUrmValue = formatURMUnitBRL(penaltySummary.urmUnitValue);
+  const formattedTotalBRL = formatCurrencyBRL(penaltySummary.totalBRL);
 
   const orientacoesItems: Array<{
     subtitle: string;
+    highlighted?: boolean;
     paragraphs: Array<{ text: string; indent?: number }>;
   }> = [
     {
       subtitle: 'DEFESA PRÉVIA',
+      highlighted: true,
       paragraphs: [
         {
           text: 'O prazo para apresentação da Defesa Prévia é de 10 (dez) dias, contados a partir da data do recebimento desta Notificação pelo notificado.',
@@ -537,14 +569,14 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
       subtitle: 'PENALIDADE INDICADA EM TESE',
       paragraphs: [
         {
-          text: `Considerando o valor da URM vigente em R$ ${formattedUrmValue}, fica indicada, em tese, a seguinte penalidade:`,
+          text: `Considerando o valor da URM vigente em ${formattedUrmValue}, fica indicada, em tese, a seguinte penalidade:`,
         },
         {
           text: `- Total de URMs: ${penaltySummary.totalURM}`,
           indent: 3,
         },
         {
-          text: `- Valor estimado da multa: R$ ${formattedTotalBRL}`,
+          text: `- Valor estimado da multa: ${formattedTotalBRL}`,
           indent: 3,
         },
       ],
@@ -577,6 +609,49 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
 
   orientacoesItems.forEach((item, idx) => {
     const numberedTitle = `${orientacoesSectionNum}.${idx + 1}. ${item.subtitle}`;
+
+    if (item.highlighted) {
+      const innerWidth = contentWidth - 7;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.9);
+      const titleLines = doc.splitTextToSize(numberedTitle, innerWidth) as string[];
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      const bodyLines = item.paragraphs.flatMap(
+        (p) => doc.splitTextToSize(p.text, innerWidth) as string[]
+      );
+      const boxHeight = titleLines.length * 3.7 + bodyLines.length * 3.6 + 5.2;
+
+      ensureSpace(boxHeight + 1.5);
+
+      doc.setFillColor(240, 246, 252);
+      doc.setDrawColor(180, 205, 230);
+      doc.rect(margin, y, contentWidth, boxHeight, 'FD');
+      doc.setFillColor(0, 100, 180);
+      doc.rect(margin, y, 1.8, boxHeight, 'F');
+
+      let innerY = y + 4.1;
+      doc.setTextColor(0, 75, 145);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.9);
+      titleLines.forEach((line) => {
+        doc.text(line, margin + 4.2, innerY);
+        innerY += 3.7;
+      });
+
+      doc.setTextColor(15, 35, 66);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      bodyLines.forEach((line) => {
+        doc.text(line, margin + 4.2, innerY);
+        innerY += 3.6;
+      });
+
+      doc.setTextColor(0, 0, 0);
+      y += boxHeight + 2.2;
+      return;
+    }
+
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.9);
     const titleLines = doc.splitTextToSize(numberedTitle, contentWidth);
@@ -766,29 +841,84 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
   if (imageAttachments.length > 0) {
     const colGap = 6;
     const cellWidth = (contentWidth - colGap) / 2;
-    const maxImgHeight = 56;
-    const captionHeight = 9.5;
-    const rowBlockHeight = maxImgHeight + captionHeight + 4;
+    const maxImgHeight = 54;
+    const metaLineHeight = 3.2;
+
+    const formatIsoBR = (iso?: string): string | null => {
+      if (!iso) return null;
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? null : d.toLocaleString('pt-BR');
+    };
+
+    const buildAttachmentMeta = (att: Attachment, photoIndex: number) => {
+      const originLabel =
+        att.source === 'camera'
+          ? 'Câmera'
+          : att.source === 'file'
+          ? 'Arquivo importado'
+          : 'Não informada';
+
+      const attachedIso = att.attachedAt || (!att.capturedAtVerified ? att.capturedAt : undefined);
+      const attachedText = formatIsoBR(attachedIso) || 'Não informada';
+      const verifiedCapture =
+        att.capturedAtVerified === true ? formatIsoBR(att.capturedAt) : null;
+      const captureText = verifiedCapture || 'Data de captura não confirmada';
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.2);
+      const titleLines = doc.splitTextToSize(
+        `Foto ${photoIndex} • Origem: ${originLabel}`,
+        cellWidth - 1
+      ) as string[];
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.8);
+      const detailLines: string[] = [];
+      if (att.caption?.trim()) {
+        const capLines = doc.splitTextToSize(
+          `Legenda: ${att.caption.trim()}`,
+          cellWidth - 1
+        ) as string[];
+        detailLines.push(...capLines);
+      }
+      const attachLines = doc.splitTextToSize(`Anexação: ${attachedText}`, cellWidth - 1) as string[];
+      const captureLines = doc.splitTextToSize(`Captura: ${captureText}`, cellWidth - 1) as string[];
+      detailLines.push(...attachLines, ...captureLines);
+
+      const metaHeight =
+        titleLines.length * metaLineHeight + detailLines.length * metaLineHeight + 3;
+      return { titleLines, detailLines, metaHeight };
+    };
+
+    const firstPair = imageAttachments.slice(0, 2);
+    const firstRowMetaHeight = Math.max(
+      ...firstPair.map((att, idx) => buildAttachmentMeta(att, idx + 1).metaHeight)
+    );
+    const firstRowTotalHeight = maxImgHeight + firstRowMetaHeight + 5;
 
     drawSectionHeader(
       nextSectionNumber(),
       'EVIDÊNCIAS FOTOGRÁFICAS',
-      rowBlockHeight + 7
+      firstRowTotalHeight + 7
     );
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.8);
     doc.setTextColor(0, 0, 0);
-    doc.text(
+    const photoHeaderText = doc.splitTextToSize(
       `Total de fotografias anexadas: ${imageAttachments.length} | Local: ${record.location || 'Não informado'}`,
-      margin,
-      y
-    );
-    y += 5;
+      contentWidth
+    ) as string[];
+    drawWrappedLines(photoHeaderText, margin, 3.6, 'normal', 7.8);
+    y += 1.5;
 
     for (let i = 0; i < imageAttachments.length; i += 2) {
-      ensureSpace(rowBlockHeight);
       const pair = imageAttachments.slice(i, i + 2);
+      const pairMeta = pair.map((att, colIdx) => buildAttachmentMeta(att, i + colIdx + 1));
+      const maxMetaHeight = Math.max(...pairMeta.map((m) => m.metaHeight));
+      const rowBlockHeight = maxImgHeight + maxMetaHeight + 4;
+
+      ensureSpace(rowBlockHeight);
 
       pair.forEach((att, colIdx) => {
         const xPos = margin + colIdx * (cellWidth + colGap);
@@ -811,30 +941,57 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
           console.error('Erro ao adicionar foto no PDF:', err);
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(7.5);
+          doc.setTextColor(120, 120, 120);
           doc.text('Imagem não renderizável no PDF', xPos + 4, y + maxImgHeight / 2);
         }
 
-        const photoIndex = i + colIdx + 1;
-        const capTime = att.capturedAt
-          ? new Date(att.capturedAt).toLocaleString('pt-BR')
-          : 'Data não informada';
+        const meta = pairMeta[colIdx];
+        let metaY = y + maxImgHeight + 3.6;
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(7.3);
+        doc.setFontSize(7.2);
         doc.setTextColor(0, 0, 0);
-        doc.text(`Foto ${photoIndex}: ${(att.name || 'evidencia').slice(0, 34)}`, xPos, y + maxImgHeight + 4);
+        meta.titleLines.forEach((line) => {
+          doc.text(line, xPos, metaY);
+          metaY += metaLineHeight;
+        });
+
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.9);
-        doc.text(`Registro: ${capTime}`, xPos, y + maxImgHeight + 7.6);
+        doc.setFontSize(6.8);
+        doc.setTextColor(45, 55, 72);
+        meta.detailLines.forEach((line) => {
+          doc.text(line, xPos, metaY);
+          metaY += metaLineHeight;
+        });
+        doc.setTextColor(0, 0, 0);
       });
 
       y += rowBlockHeight;
     }
   }
 
-  // Numeração automática de páginas em todas as folhas
+  // Marca d'água em todas as páginas antes da emissão definitiva + numeração automática de páginas
+  const shouldDrawDraftWatermark =
+    Boolean(options.isDraftPreview) || record.status !== InfractionStatus.COMPLETE;
+
   const totalPages = doc.getNumberOfPages();
   for (let p = 1; p <= totalPages; p += 1) {
     doc.setPage(p);
+
+    if (shouldDrawDraftWatermark) {
+      doc.saveGraphicsState();
+      doc.setGState(new GState({ opacity: 0.16 }));
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(22);
+      doc.setTextColor(140, 35, 35);
+      doc.text(
+        'RASCUNHO — SEM VALIDADE ADMINISTRATIVA',
+        pageWidth / 2,
+        pageHeight / 2,
+        { align: 'center', angle: 42 }
+      );
+      doc.restoreGraphicsState();
+    }
+
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(110, 115, 125);
@@ -850,24 +1007,31 @@ function buildOfficialPDFDocument(record: InfractionRecord): jsPDF {
 }
 
 export const pdfService = {
-  generateOfficialPDF: (record: InfractionRecord): string => {
-    const doc = buildOfficialPDFDocument(record);
+  generateOfficialPDF: (
+    record: InfractionRecord,
+    options?: PDFGenerationOptions
+  ): string => {
+    const doc = buildOfficialPDFDocument(record, options);
     const fileName = getSafeFileName(record);
     doc.save(fileName);
     return fileName;
   },
 
-  createPDFBlob: (record: InfractionRecord): { blob: Blob; fileName: string } => {
-    const doc = buildOfficialPDFDocument(record);
+  createPDFBlob: (
+    record: InfractionRecord,
+    options?: PDFGenerationOptions
+  ): { blob: Blob; fileName: string } => {
+    const doc = buildOfficialPDFDocument(record, options);
     const fileName = getSafeFileName(record);
     const blob = doc.output('blob');
     return { blob, fileName };
   },
 
   shareOfficialPDF: async (
-    record: InfractionRecord
+    record: InfractionRecord,
+    options?: PDFGenerationOptions
   ): Promise<{ outcome: 'shared' | 'downloaded' | 'cancelled'; fileName: string }> => {
-    const { blob, fileName } = pdfService.createPDFBlob(record);
+    const { blob, fileName } = pdfService.createPDFBlob(record, options);
 
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       try {
@@ -891,7 +1055,7 @@ export const pdfService = {
       }
     }
 
-    const doc = buildOfficialPDFDocument(record);
+    const doc = buildOfficialPDFDocument(record, options);
     doc.save(fileName);
     return { outcome: 'downloaded', fileName };
   },

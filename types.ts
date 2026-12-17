@@ -42,12 +42,18 @@ export const LEGAL_ITEMS: LegalItem[] = [
   { id: 'IX', description: 'Manter sem capina, sem drenagem ou com limpeza deficiente passeio público fronteiro à testada de terreno localizado em logradouro público.', penaltyURM: 50, penaltyBRL: 231.16 },
 ];
 
+export type AttachmentSource = 'camera' | 'file';
+
 export interface Attachment {
   id: string;
   name: string;
   type: string;
   data: string; // base64
-  capturedAt?: string; // ISO timestamp da captura/anexação
+  source?: AttachmentSource; // origem: câmera ou arquivo importado
+  caption?: string; // legenda descritiva opcional
+  attachedAt?: string; // ISO timestamp da anexação
+  capturedAt?: string; // ISO timestamp da captura (somente quando verificável; legado preservado)
+  capturedAtVerified?: boolean; // indica se a data/hora de captura foi efetivamente confirmada via metadados
   sizeBytes?: number;
 }
 

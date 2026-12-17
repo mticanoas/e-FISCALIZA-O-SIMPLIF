@@ -5,6 +5,7 @@ import {
   WasteType,
   VehicleType,
   Attachment,
+  AttachmentSource,
   LEGAL_ITEMS,
   FiscalProfile,
   NotificadoCienciaStatus,
@@ -43,6 +44,19 @@ import { storageService, StorageResult } from '../services/storageService';
 import { geminiService } from '../services/geminiService';
 import { processImageFile } from '../services/imageService';
 import { pdfService } from '../services/pdfService';
+import {
+  classifyGeoAccuracy,
+  formatCurrencyBRL,
+  getLocalDateYMD,
+  hasFiscalInfratorCoincidence,
+  isFutureOccurrenceDate,
+  isMunicipalityOnlyLocation,
+  isRegularizationBeforeOccurrence,
+  reverseGeocodeCoordinates,
+  validateCpfCnpj,
+  validateEmail,
+  validateVehiclePlate,
+} from '../utils/validation';
 import SignatureCanvas from 'react-signature-canvas';
 
 interface InfractionFormProps {
@@ -175,6 +189,8 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
   const [autoSaveTime, setAutoSaveTime] = useState<string | null>(null);
   const [isCapturingGeo, setIsCapturingGeo] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
+  const [geoNotice, setGeoNotice] = useState<string | null>(null);
+  const [geoSuggestedAddress, setGeoSuggestedAddress] = useState<string | null>(null);
   const [isProcessingPhotos, setIsProcessingPhotos] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [lightboxAttachment, setLightboxAttachment] = useState<Attachment | null>(null);
@@ -414,7 +430,10 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
     setFormData((prev) => ({ ...prev, timestamp: localDate.toISOString() }));
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    source: AttachmentSource
+  ) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
@@ -426,7 +445,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
 
     const fileList: File[] = Array.from(files);
     for (const file of fileList) {
-      const result = await processImageFile(file);
+      const result = await processImageFile(file, source);
       if (result.attachment) {
         added.push(result.attachment);
       } else if (result.error) {
@@ -450,6 +469,17 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
     e.target.value = '';
   };
 
+  const updateAttachmentCaption = (id: string, caption: string) => {
+    markDirty();
+    setFormData((prev) => ({
+      ...prev,
+      attachments: (prev.attachments || []).map((att) =>
+        att.id === id ? { ...att, caption } : att
+      ),
+    }));
+    setLightboxAttachment((prev) => (prev && prev.id === id ? { ...prev, caption } : prev));
+  };
+
   const removeAttachment = (id: string) => {
     markDirty();
     setFormData((prev) => ({
@@ -460,6 +490,8 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
 
   const captureLocation = () => {
     setGeoError(null);
+    setGeoNotice(null);
+    setGeoSuggestedAddress(null);
     if (!('geolocation' in navigator)) {
       setGeoError(
         'Geolocalização não é suportada neste navegador. Informe o endereço manualmente.'
@@ -469,17 +501,52 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
 
     setIsCapturingGeo(true);
     navigator.geolocation.getCurrentPosition(
-      (position) => {
+      async (position) => {
+        const { latitude, longitude, accuracy } = position.coords;
+        const capturedAtIso = new Date().toISOString();
+        const accuracyClass = classifyGeoAccuracy(accuracy);
+
         markDirty();
         setFormData((prev) => ({
           ...prev,
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          geoAccuracy: position.coords.accuracy,
-          geoCapturedAt: new Date().toISOString(),
-          // IMPORTANTE: preserva integralmente o endereço digitado em prev.location
+          latitude,
+          longitude,
+          geoAccuracy: accuracy,
+          geoCapturedAt: capturedAtIso,
+          // IMPORTANTE: preserva integralmente as coordenadas originais e o endereço já digitado
         }));
-        setIsCapturingGeo(false);
+
+        try {
+          const geocoded = await reverseGeocodeCoordinates(latitude, longitude);
+          if (geocoded) {
+            if (geocoded.isMunicipalityOnly) {
+              setGeoNotice(
+                'O endereço retornado pelo GPS identifica apenas o município. Complemente manualmente o local da ocorrência (logradouro, bairro, número aproximado ou ponto de referência).'
+              );
+            } else if (accuracyClass?.level === 'low') {
+              setGeoSuggestedAddress(geocoded.formattedAddress);
+              setGeoNotice(
+                'A precisão do GPS está baixa (acima de 50 m). Complemente ou confirme manualmente o local da ocorrência (logradouro, bairro, número aproximado ou ponto de referência) antes da emissão definitiva.'
+              );
+            } else {
+              setFormData((prev) => {
+                if (prev.location && prev.location.trim().length > 0) {
+                  return prev;
+                }
+                return {
+                  ...prev,
+                  location: geocoded.formattedAddress,
+                };
+              });
+            }
+          } else if (accuracyClass?.level === 'low') {
+            setGeoNotice(
+              'A precisão do GPS está baixa (acima de 50 m). Complemente manualmente o local da ocorrência (logradouro, bairro, número aproximado ou ponto de referência) antes da emissão definitiva.'
+            );
+          }
+        } finally {
+          setIsCapturingGeo(false);
+        }
       },
       (error) => {
         let message = 'Não foi possível capturar a localização GPS.';
@@ -488,10 +555,10 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             'Permissão de GPS negada. Habilite a localização nas configurações do navegador ou digite o endereço manualmente.';
         } else if (error.code === error.POSITION_UNAVAILABLE) {
           message =
-            'Sinal de GPS indisponível no momento. Verifique se o GPS do aparelho está ativado.';
+            'Sinal de GPS indisponível no momento. Verifique se o GPS do aparelho está ativado ou informe o local manualmente.';
         } else if (error.code === error.TIMEOUT) {
           message =
-            'Tempo esgotado ao aguardar sinal de GPS. Tente novamente em área aberta.';
+            'Tempo esgotado ao aguardar sinal de GPS. Tente novamente em área aberta ou informe o local manualmente.';
         }
         setGeoError(message);
         setIsCapturingGeo(false);
@@ -507,6 +574,8 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
   const clearGpsCoordinates = () => {
     markDirty();
     setGeoError(null);
+    setGeoNotice(null);
+    setGeoSuggestedAddress(null);
     setFormData((prev) => ({
       ...prev,
       latitude: undefined,
@@ -749,45 +818,112 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
     if (e) e.preventDefault();
     setValidationError(null);
 
-    const hasLocationOrCoords =
-      Boolean(formData.location?.trim()) ||
-      (typeof formData.latitude === 'number' && typeof formData.longitude === 'number');
+    const hasManualLocation = Boolean(formData.location?.trim());
+    const hasGpsCoords =
+      typeof formData.latitude === 'number' &&
+      typeof formData.longitude === 'number' &&
+      Number.isFinite(formData.latitude) &&
+      Number.isFinite(formData.longitude);
+    const hasLocationOrCoords = hasManualLocation || hasGpsCoords;
 
     if (!hasLocationOrCoords) {
-      scrollToError('Informe o endereço/local da ocorrência ou capture as coordenadas GPS.');
+      if (mode === 'complete') setStep(3);
+      scrollToError(
+        'Informe o endereço/local da ocorrência (logradouro, bairro, número aproximado ou ponto de referência) ou capture as coordenadas GPS.'
+      );
+      return;
+    }
+
+    const currentGeoAccuracyClass = classifyGeoAccuracy(formData.geoAccuracy);
+    if (hasManualLocation && isMunicipalityOnlyLocation(formData.location)) {
+      if (mode === 'complete') setStep(3);
+      scrollToError(
+        'O endereço informado identifica apenas o município. Complemente manualmente o local da ocorrência (logradouro, bairro, número aproximado ou ponto de referência) antes da emissão definitiva.'
+      );
+      return;
+    }
+
+    if (hasGpsCoords && currentGeoAccuracyClass?.level === 'low' && !hasManualLocation) {
+      if (mode === 'complete') setStep(3);
+      scrollToError(
+        'A precisão do GPS capturado é baixa (acima de 50 m). Complemente manualmente o local da ocorrência (logradouro, bairro, número aproximado ou ponto de referência) antes da emissão definitiva.'
+      );
       return;
     }
 
     if (!formData.timestamp) {
+      if (mode === 'complete') setStep(3);
       scrollToError('Informe a data e a hora da constatação.');
       return;
     }
 
+    if (isFutureOccurrenceDate(formData.timestamp)) {
+      if (mode === 'complete') setStep(3);
+      scrollToError('A data e hora da ocorrência não podem ser futuras.');
+      return;
+    }
+
     if (!formData.selectedLegalItems || formData.selectedLegalItems.length === 0) {
+      if (mode === 'complete') setStep(2);
       scrollToError('Selecione ao menos um inciso de enquadramento legal.');
       return;
     }
 
     if (!formData.selectedWasteTypes || formData.selectedWasteTypes.length === 0) {
+      if (mode === 'complete') setStep(3);
       scrollToError('Selecione ao menos um tipo de resíduo constatado.');
       return;
     }
 
+    if (
+      formData.selectedWasteTypes.includes(WasteType.OTHER) &&
+      !formData.wasteTypeOther?.trim()
+    ) {
+      if (mode === 'complete') setStep(3);
+      scrollToError('Especifique o tipo de resíduo no campo "Outros" antes de finalizar.');
+      return;
+    }
+
     if (!formData.description?.trim()) {
+      if (mode === 'complete') setStep(3);
       scrollToError('Preencha a descrição objetiva da infração.');
       return;
     }
 
-    if (!formData.fiscalName?.trim() || !formData.fiscalMatricula?.trim()) {
-      scrollToError('Informe o nome completo e a matrícula funcional do fiscal responsável.');
+    const docCheck = validateCpfCnpj(formData.infratorDoc);
+    if (!docCheck.valid) {
+      if (mode === 'complete') setStep(1);
+      scrollToError(docCheck.error || 'CPF/CNPJ informado é inválido.');
       return;
     }
 
-    if (formData.hasVehicleInvolved === true && !formData.vehiclePlate?.trim()) {
-      if (mode === 'complete') {
-        setStep(1);
+    const emailCheck = validateEmail(formData.infratorEmail);
+    if (!emailCheck.valid) {
+      if (mode === 'complete') setStep(1);
+      scrollToError(emailCheck.error || 'E-mail informado é inválido.');
+      return;
+    }
+
+    if (formData.hasVehicleInvolved === true && formData.vehiclePlate?.trim()) {
+      const plateCheck = validateVehiclePlate(formData.vehiclePlate);
+      if (!plateCheck.valid) {
+        if (mode === 'complete') setStep(1);
+        scrollToError(plateCheck.error || 'Placa do veículo em formato inválido.');
+        return;
       }
-      scrollToError('Informe a placa do veículo envolvido na infração.');
+    }
+
+    if (
+      isRegularizationBeforeOccurrence(formData.regularizationDeadlineDate, formData.timestamp)
+    ) {
+      if (mode === 'complete') setStep(4);
+      scrollToError('O prazo para regularização não pode ser anterior à data da constatação.');
+      return;
+    }
+
+    if (!formData.fiscalName?.trim() || !formData.fiscalMatricula?.trim()) {
+      if (mode === 'complete') setStep(4);
+      scrollToError('Informe o nome completo e a matrícula funcional do fiscal responsável.');
       return;
     }
 
@@ -799,7 +935,10 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
     }
 
     if (!currentSignature) {
-      scrollToError('A assinatura digital do fiscal é obrigatória para finalizar este registro.');
+      if (mode === 'complete') setStep(4);
+      scrollToError(
+        'A assinatura manuscrita eletrônica do fiscal é obrigatória para finalizar este registro.'
+      );
       return;
     }
 
@@ -832,14 +971,6 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
   const handlePreviewPDF = () => {
     setValidationError(null);
 
-    if (formData.hasVehicleInvolved === true && !formData.vehiclePlate?.trim()) {
-      if (mode === 'complete') {
-        setStep(1);
-      }
-      scrollToError('Informe a placa do veículo envolvido na infração antes de visualizar.');
-      return;
-    }
-
     let previewSignature = signatureData;
     if (!previewSignature && signatureRef.current && !signatureRef.current.isEmpty()) {
       previewSignature = signatureRef.current.toDataURL('image/png');
@@ -850,7 +981,9 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
       signature: previewSignature,
     };
 
-    const { blob, fileName } = pdfService.createPDFBlob(previewRecord);
+    const { blob, fileName } = pdfService.createPDFBlob(previewRecord, {
+      isDraftPreview: true,
+    });
     const objectUrl = URL.createObjectURL(blob);
     setPreviewZoom(1);
 
@@ -885,6 +1018,30 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
     Number.isFinite(formData.latitude) &&
     Number.isFinite(formData.longitude);
 
+  const geoAccuracyClass = classifyGeoAccuracy(formData.geoAccuracy);
+  const locationIsMunicipalityOnly = isMunicipalityOnlyLocation(formData.location);
+  const occurrenceInFuture = isFutureOccurrenceDate(formData.timestamp);
+  const occurrenceDateYmd = getLocalDateYMD(formData.timestamp);
+  const deadlineBeforeOccurrence = isRegularizationBeforeOccurrence(
+    formData.regularizationDeadlineDate,
+    formData.timestamp
+  );
+  const cpfCnpjValidation = validateCpfCnpj(formData.infratorDoc);
+  const emailValidation = validateEmail(formData.infratorEmail);
+  const vehiclePlateValidation =
+    formData.hasVehicleInvolved === true
+      ? validateVehiclePlate(formData.vehiclePlate)
+      : { valid: true };
+  const wasteOtherMissing = Boolean(
+    formData.selectedWasteTypes?.includes(WasteType.OTHER) && !formData.wasteTypeOther?.trim()
+  );
+  const fiscalInfratorCoincidence = hasFiscalInfratorCoincidence({
+    fiscalName: formData.fiscalName,
+    fiscalMatricula: formData.fiscalMatricula,
+    infratorName: formData.infratorName,
+    infratorDoc: formData.infratorDoc,
+  });
+
   // Blocos reutilizáveis entre Modo Rápido e Modo Completo
   const renderLocationAndDateSection = () => (
     <div className="space-y-4">
@@ -897,10 +1054,16 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
           <input
             type="datetime-local"
             name="timestamp"
+            max={formatISOToLocalInput(new Date().toISOString())}
             value={formatISOToLocalInput(formData.timestamp)}
             onChange={handleDateChange}
             className={inputBaseClass}
           />
+          {occurrenceInFuture && (
+            <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+              A data e hora da ocorrência não podem ser futuras.
+            </p>
+          )}
         </div>
 
         <div className="space-y-1.5">
@@ -912,8 +1075,13 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             value={formData.location || ''}
             onChange={handleChange}
             className={inputBaseClass}
-            placeholder="Rua, número aproximado, bairro ou referência"
+            placeholder="Logradouro, número aproximado, bairro ou ponto de referência"
           />
+          {locationIsMunicipalityOnly && (
+            <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+              O local informado identifica apenas o município. Complemente com logradouro, bairro, número aproximado ou ponto de referência antes de finalizar.
+            </p>
+          )}
         </div>
       </div>
 
@@ -926,7 +1094,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
               Localização GPS (campo independente do endereço)
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              A captura do GPS registra latitude e longitude sem apagar o endereço digitado.
+              A captura do GPS registra latitude e longitude sem apagar o endereço digitado. Caso o GPS esteja indisponível, informe o local manualmente.
             </p>
           </div>
 
@@ -953,18 +1121,35 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
 
         {hasCoords && (
           <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="text-xs text-blue-900 dark:text-blue-200 space-y-0.5">
+            <div className="text-xs text-blue-900 dark:text-blue-200 space-y-1">
               <p className="font-bold">
                 Coordenadas: {formData.latitude!.toFixed(6)}, {formData.longitude!.toFixed(6)}
               </p>
-              <p className="text-[11px] opacity-80">
-                {typeof formData.geoAccuracy === 'number'
-                  ? `Precisão aproximada: ${Math.round(formData.geoAccuracy)} m`
-                  : 'Coordenadas capturadas'}
-                {formData.geoCapturedAt
-                  ? ` • ${new Date(formData.geoCapturedAt).toLocaleTimeString('pt-BR')}`
-                  : ''}
-              </p>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="opacity-85">
+                  {typeof formData.geoAccuracy === 'number'
+                    ? `Precisão aproximada: ${Math.round(formData.geoAccuracy)} m`
+                    : 'Coordenadas capturadas'}
+                </span>
+                {geoAccuracyClass && (
+                  <span
+                    className={`px-2 py-0.5 rounded font-bold uppercase text-[10px] ${
+                      geoAccuracyClass.level === 'good'
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
+                        : geoAccuracyClass.level === 'moderate'
+                        ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-200'
+                        : 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-200'
+                    }`}
+                  >
+                    {geoAccuracyClass.label}
+                  </span>
+                )}
+                {formData.geoCapturedAt && (
+                  <span className="opacity-80">
+                    • {new Date(formData.geoCapturedAt).toLocaleTimeString('pt-BR')}
+                  </span>
+                )}
+              </div>
             </div>
             <div className="flex items-center gap-2">
               <a
@@ -984,6 +1169,36 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
                 Limpar
               </button>
             </div>
+          </div>
+        )}
+
+        {((hasCoords && geoAccuracyClass?.level === 'low' && (!formData.location?.trim() || locationIsMunicipalityOnly)) ||
+          geoNotice) && (
+          <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 px-3 py-2.5 rounded-lg text-xs space-y-1.5">
+            <p className="font-semibold flex items-start gap-1.5">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <span>
+                {geoNotice ||
+                  'Precisão do GPS baixa (acima de 50 m). Complemente manualmente o local da ocorrência (logradouro, bairro, número aproximado ou ponto de referência) antes da emissão definitiva.'}
+              </span>
+            </p>
+            {geoSuggestedAddress && !formData.location?.trim() && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-amber-200 dark:border-amber-800/60">
+                <span className="text-[11px]">
+                  Referência aproximada retornada: <strong>{geoSuggestedAddress}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    markDirty();
+                    setFormData((prev) => ({ ...prev, location: geoSuggestedAddress }));
+                  }}
+                  className="px-2.5 py-1 bg-white dark:bg-slate-800 border border-amber-400 dark:border-amber-700 rounded-md text-[11px] font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100"
+                >
+                  Usar como base para complementar
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -1029,7 +1244,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
                   {item.description}
                 </p>
                 <span className="inline-block px-2 py-1 bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-[10px] font-bold rounded uppercase">
-                  Referência: {item.penaltyURM} URMs (R$ {item.penaltyBRL.toFixed(2)})
+                  Referência: {item.penaltyURM} URMs ({formatCurrencyBRL(item.penaltyBRL)})
                 </span>
               </div>
             </label>
@@ -1072,13 +1287,20 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
           })}
         </div>
         {formData.selectedWasteTypes?.includes(WasteType.OTHER) && (
-          <input
-            name="wasteTypeOther"
-            value={formData.wasteTypeOther || ''}
-            onChange={handleChange}
-            className={`${inputBaseClass} mt-2`}
-            placeholder="Especifique o outro tipo de resíduo..."
-          />
+          <div className="space-y-1 mt-2">
+            <input
+              name="wasteTypeOther"
+              value={formData.wasteTypeOther || ''}
+              onChange={handleChange}
+              className={inputBaseClass}
+              placeholder="Especifique o outro tipo de resíduo *..."
+            />
+            {wasteOtherMissing && (
+              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                Informe a especificação do resíduo selecionado em "Outros" antes de finalizar.
+              </p>
+            )}
+          </div>
         )}
       </div>
 
@@ -1160,7 +1382,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             accept="image/*"
             capture="environment"
             className="hidden"
-            onChange={handleFileUpload}
+            onChange={(e) => handleFileUpload(e, 'camera')}
           />
         </label>
 
@@ -1172,7 +1394,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             multiple
             accept="image/*"
             className="hidden"
-            onChange={handleFileUpload}
+            onChange={(e) => handleFileUpload(e, 'file')}
           />
         </label>
       </div>
@@ -1191,47 +1413,88 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
       )}
 
       {(formData.attachments || []).length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-1">
-          {(formData.attachments || []).map((att, idx) => (
-            <div
-              key={att.id}
-              className="relative bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden shadow-sm flex flex-col"
-            >
-              <button
-                type="button"
-                onClick={() => setLightboxAttachment(att)}
-                className="relative aspect-square w-full overflow-hidden group focus:outline-none"
-                title="Ampliar fotografia"
-              >
-                <img src={att.data} alt={att.name} className="w-full h-full object-cover" />
-                <span className="absolute bottom-1.5 left-1.5 bg-slate-900/70 text-white text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1">
-                  <ZoomIn className="w-3 h-3" />
-                  #{idx + 1}
-                </span>
-              </button>
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 pt-1">
+          {(formData.attachments || []).map((att, idx) => {
+            const originLabel =
+              att.source === 'camera'
+                ? 'Câmera'
+                : att.source === 'file'
+                ? 'Arquivo importado'
+                : 'Não informada';
+            const attachedIso =
+              att.attachedAt || (!att.capturedAtVerified ? att.capturedAt : undefined);
+            const attachedFormatted = attachedIso
+              ? new Date(attachedIso).toLocaleString('pt-BR', {
+                  day: '2-digit',
+                  month: '2-digit',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : 'Não informada';
+            const captureFormatted =
+              att.capturedAtVerified === true && att.capturedAt
+                ? new Date(att.capturedAt).toLocaleString('pt-BR', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : 'Data de captura não confirmada';
 
-              <button
-                type="button"
-                onClick={() => removeAttachment(att.id)}
-                className="absolute top-1.5 right-1.5 min-w-[34px] min-h-[34px] bg-rose-600 hover:bg-rose-700 text-white p-1.5 rounded-full shadow-md flex items-center justify-center active:scale-95"
-                title="Remover fotografia"
-                aria-label={`Remover foto ${idx + 1}`}
+            return (
+              <div
+                key={att.id}
+                className="relative bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden shadow-sm flex flex-col"
               >
-                <X className="w-4 h-4" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxAttachment(att)}
+                  className="relative aspect-[4/3] w-full overflow-hidden group focus:outline-none"
+                  title="Ampliar fotografia"
+                >
+                  <img src={att.data} alt={att.caption || att.name} className="w-full h-full object-cover" />
+                  <span className="absolute bottom-1.5 left-1.5 bg-slate-900/75 text-white text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-1">
+                    <ZoomIn className="w-3 h-3" />
+                    #{idx + 1} • {originLabel}
+                  </span>
+                </button>
 
-              <div className="px-2 py-1.5 text-[10px] text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 truncate">
-                {att.capturedAt
-                  ? new Date(att.capturedAt).toLocaleString('pt-BR', {
-                      day: '2-digit',
-                      month: '2-digit',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })
-                  : att.name}
+                <button
+                  type="button"
+                  onClick={() => removeAttachment(att.id)}
+                  className="absolute top-1.5 right-1.5 min-w-[34px] min-h-[34px] bg-rose-600 hover:bg-rose-700 text-white p-1.5 rounded-full shadow-md flex items-center justify-center active:scale-95"
+                  title="Remover fotografia"
+                  aria-label={`Remover foto ${idx + 1}`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+
+                <div className="p-2.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 space-y-2">
+                  <div className="text-[10px] leading-snug text-slate-600 dark:text-slate-300 space-y-0.5">
+                    <p>
+                      <span className="font-bold">Origem:</span> {originLabel}
+                    </p>
+                    <p>
+                      <span className="font-bold">Anexação:</span> {attachedFormatted}
+                    </p>
+                    <p>
+                      <span className="font-bold">Captura:</span> {captureFormatted}
+                    </p>
+                  </div>
+                  <input
+                    type="text"
+                    value={att.caption || ''}
+                    onChange={(e) => updateAttachmentCaption(att.id, e.target.value)}
+                    placeholder="Legenda descritiva (opcional)"
+                    maxLength={160}
+                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:ring-2 focus:ring-blue-600 outline-none"
+                  />
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -1284,8 +1547,13 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             value={formData.infratorDoc || ''}
             onChange={handleChange}
             className={inputBaseClass}
-            placeholder="000.000.000-00"
+            placeholder="000.000.000-00 ou 00.000.000/0000-00"
           />
+          {!cpfCnpjValidation.valid && (
+            <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+              {cpfCnpjValidation.error}
+            </p>
+          )}
         </div>
       </div>
 
@@ -1315,6 +1583,11 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             className={inputBaseClass}
             placeholder="exemplo@email.com"
           />
+          {!emailValidation.valid && (
+            <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+              {emailValidation.error}
+            </p>
+          )}
         </div>
         <div className="space-y-1.5">
           <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
@@ -1330,6 +1603,15 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
           />
         </div>
       </div>
+
+      {fiscalInfratorCoincidence && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 px-3.5 py-2.5 rounded-xl flex items-start gap-2 text-xs font-semibold">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+          <span>
+            Alerta para conferência: os dados informados para o notificado coincidem com a identificação do fiscal responsável. Verifique antes de finalizar.
+          </span>
+        </div>
+      )}
     </div>
   );
 
@@ -1397,16 +1679,21 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
-                  Placa do veículo *
+                  Placa do veículo
                 </label>
                 <input
                   name="vehiclePlate"
                   value={formData.vehiclePlate || ''}
                   onChange={handleChange}
                   className={`${inputBaseClass} uppercase`}
-                  placeholder="ABC1D23 ou ABC-1234"
+                  placeholder="ABC1D23 ou ABC-1234 (opcional se indisponível)"
                   maxLength={10}
                 />
+                {!vehiclePlateValidation.valid && (
+                  <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                    {vehiclePlateValidation.error}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -1518,10 +1805,16 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
         id="regularizationDeadlineDate"
         type="date"
         name="regularizationDeadlineDate"
+        min={occurrenceDateYmd || undefined}
         value={formData.regularizationDeadlineDate || ''}
         onChange={handleChange}
         className={inputBaseClass}
       />
+      {deadlineBeforeOccurrence && (
+        <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+          O prazo para regularização não pode ser anterior à data da constatação.
+        </p>
+      )}
       <p className="text-xs text-slate-500 dark:text-slate-400">
         Opcional. Selecione no calendário uma data-limite somente quando houver prazo concedido pelo fiscal (sem prazo padrão automático).
       </p>
@@ -1594,12 +1887,20 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             </span>
           )}
         </div>
+        {fiscalInfratorCoincidence && (
+          <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 px-3.5 py-2.5 rounded-xl flex items-start gap-2 text-xs font-semibold">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <span>
+              Alerta para conferência: a identificação do fiscal coincide com os dados informados para o notificado. Confira antes de finalizar.
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="space-y-2">
         <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide flex items-center">
           <PenTool className="w-4 h-4 mr-1.5 text-blue-700 dark:text-blue-400" />
-          Assinatura Digital do Fiscal *
+          Assinatura Manuscrita Eletrônica do Fiscal *
         </label>
 
         <div className="bg-white border-2 border-slate-300 dark:border-slate-700 rounded-xl overflow-hidden shadow-sm">
@@ -1607,7 +1908,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             <div className="p-4 flex flex-col items-center justify-center bg-white min-h-[176px]">
               <img
                 src={signatureData}
-                alt="Assinatura digital do fiscal"
+                alt="Assinatura manuscrita eletrônica do fiscal"
                 className="max-h-36 object-contain"
               />
               <span className="text-[11px] font-semibold text-emerald-700 mt-2">
@@ -2140,20 +2441,40 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             className="max-w-3xl w-full bg-slate-900 rounded-2xl overflow-hidden border border-slate-700 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-4 py-3 flex justify-between items-center border-b border-slate-800 text-white">
-              <div className="truncate pr-4">
-                <p className="text-sm font-bold truncate">{lightboxAttachment.name}</p>
-                {lightboxAttachment.capturedAt && (
-                  <p className="text-xs text-slate-400">
-                    Registrada em{' '}
-                    {new Date(lightboxAttachment.capturedAt).toLocaleString('pt-BR')}
-                  </p>
-                )}
+            <div className="px-4 py-3 flex justify-between items-start border-b border-slate-800 text-white gap-3">
+              <div className="min-w-0 pr-2 space-y-0.5">
+                <p className="text-sm font-bold truncate">
+                  {lightboxAttachment.caption?.trim() || lightboxAttachment.name}
+                </p>
+                <p className="text-xs text-slate-300">
+                  Origem:{' '}
+                  {lightboxAttachment.source === 'camera'
+                    ? 'Câmera'
+                    : lightboxAttachment.source === 'file'
+                    ? 'Arquivo importado'
+                    : 'Não informada'}
+                </p>
+                <p className="text-xs text-slate-400">
+                  Anexação:{' '}
+                  {(lightboxAttachment.attachedAt ||
+                  (!lightboxAttachment.capturedAtVerified
+                    ? lightboxAttachment.capturedAt
+                    : undefined))
+                    ? new Date(
+                        (lightboxAttachment.attachedAt ||
+                          lightboxAttachment.capturedAt) as string
+                      ).toLocaleString('pt-BR')
+                    : 'Não informada'}{' '}
+                  • Captura:{' '}
+                  {lightboxAttachment.capturedAtVerified === true && lightboxAttachment.capturedAt
+                    ? new Date(lightboxAttachment.capturedAt).toLocaleString('pt-BR')
+                    : 'Data de captura não confirmada'}
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setLightboxAttachment(null)}
-                className="min-w-[44px] min-h-[44px] p-2 rounded-full hover:bg-slate-800 text-white flex items-center justify-center"
+                className="min-w-[44px] min-h-[44px] p-2 rounded-full hover:bg-slate-800 text-white flex items-center justify-center shrink-0"
                 aria-label="Fechar visualização"
               >
                 <X className="w-6 h-6" />
@@ -2162,7 +2483,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             <div className="p-2 flex items-center justify-center bg-black max-h-[75vh]">
               <img
                 src={lightboxAttachment.data}
-                alt={lightboxAttachment.name}
+                alt={lightboxAttachment.caption || lightboxAttachment.name}
                 className="max-h-[70vh] max-w-full object-contain"
               />
             </div>
