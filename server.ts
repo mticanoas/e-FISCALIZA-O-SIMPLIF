@@ -92,24 +92,27 @@ app.post('/api/ai/refine-description', async (req: Request, res: Response) => {
       `Rascunho do fiscal:\n"""\n${rawDraft}\n"""`,
     ].filter(Boolean).join('\n\n');
 
-    let response;
+    let refinedText: string | undefined;
     let lastError: unknown;
     const maxAttempts = 3;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
-        response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: contextLines,
-          config: {
-            systemInstruction,
+        const interaction = await ai.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          input: contextLines,
+          system_instruction: systemInstruction,
+          generation_config: {
+            thinking_level: 'minimal',
           },
+          store: false,
         });
+        refinedText = interaction.output_text?.trim();
         break;
       } catch (err) {
         lastError = err;
         const errStatus = (err as { status?: number })?.status;
-        if (errStatus === 503 && attempt < maxAttempts) {
+        if ((errStatus === 503 || errStatus === 500) && attempt < maxAttempts) {
           await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
           continue;
         }
@@ -117,11 +120,10 @@ app.post('/api/ai/refine-description', async (req: Request, res: Response) => {
       }
     }
 
-    if (!response) {
+    if (refinedText === undefined && lastError) {
       throw lastError;
     }
 
-    const refinedText = response.text?.trim();
     if (!refinedText) {
       res.status(502).json({
         error: 'A IA não retornou conteúdo utilizável. Tente novamente ou revise o texto manualmente.',
