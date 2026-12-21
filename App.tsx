@@ -504,59 +504,83 @@ const App: React.FC = () => {
             </div>
             <div className="p-6 overflow-y-auto space-y-5">
               <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-xl p-3.5 text-xs sm:text-sm text-blue-900 dark:text-blue-200 leading-relaxed">
-                <strong>FISCALIZAÇÃO DE LIMPEZA URBANA – CANOAS:</strong> aplicativo de apoio aos
-                fiscais da Limpeza Urbana para registro de ocorrências, fiscalização de descarte
-                irregular de resíduos, cumprimento das normas municipais de limpeza urbana,
-                documentação fotográfica, localização geográfica e emissão dos documentos
-                administrativos pertinentes.
+                <strong>FISCALIZAÇÃO DE LIMPEZA URBANA – CANOAS (SMSZU / DLU):</strong> aplicativo de apoio aos fiscais da Limpeza Urbana para registro de ocorrências de descarte irregular de resíduos e fiscalização do cumprimento das normas municipais de limpeza urbana.
               </div>
+
               <section>
                 <h3 className="text-blue-700 dark:text-blue-400 font-bold mb-1.5 flex items-center uppercase tracking-wide text-xs sm:text-sm">
-                  <CheckCircle2 className="w-4 h-4 mr-2" />
-                  1. Registro Rápido ou Completo
+                  <CheckCircle2 className="w-4 h-4 mr-2 shrink-0" />
+                  1. Acesso e Aparência
                 </h3>
-                <p className="text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
-                  Em campo, utilize o <strong>Registro Rápido</strong> para preencher local, GPS,
-                  enquadramento, resíduos, relato, fotos e assinatura em uma única tela. Caso o
-                  responsável ainda não esteja identificado, é possível salvar a ocorrência mesmo
-                  assim e completar depois.
-                </p>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
+                  <li>O acesso é feito diretamente pelo navegador (celular ou computador), sem necessidade de login ou senha.</li>
+                  <li>No menu superior, o ícone de <strong>Lua/Sol</strong> alterna entre os modos claro e escuro.</li>
+                  <li>Os registros são salvos automaticamente no próprio dispositivo (<code>LocalStorage</code>), evitando perda de preenchimento em caso de interrupção ou falta de sinal.</li>
+                </ul>
               </section>
+
               <section>
                 <h3 className="text-blue-700 dark:text-blue-400 font-bold mb-1.5 flex items-center uppercase tracking-wide text-xs sm:text-sm">
-                  <CheckCircle2 className="w-4 h-4 mr-2" />
-                  2. Localização GPS Independente
+                  <CheckCircle2 className="w-4 h-4 mr-2 shrink-0" />
+                  2. Cadastro do Perfil do Fiscal
                 </h3>
-                <p className="text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
-                  A captura de coordenadas GPS é gravada em campo próprio e nunca apaga o endereço
-                  digitado manualmente. Utilize o link para conferir a posição no Google Maps.
-                </p>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
+                  <li>No topo da tela, toque em <strong>Perfil Fiscal</strong> <em>(ícone de usuário com check)</em>.</li>
+                  <li>Informe seu <strong>Nome Completo</strong> e sua <strong>Matrícula Funcional</strong> e clique em <strong>Salvar Perfil</strong>.</li>
+                  <li>Esses dados passam a preencher automaticamente os novos registros feitos neste aparelho.</li>
+                </ul>
               </section>
+
               <section>
                 <h3 className="text-blue-700 dark:text-blue-400 font-bold mb-1.5 flex items-center uppercase tracking-wide text-xs sm:text-sm">
-                  <CheckCircle2 className="w-4 h-4 mr-2" />
-                  3. Enquadramento Legal e IA
+                  <CheckCircle2 className="w-4 h-4 mr-2 shrink-0" />
+                  3. Painel de Ocorrências
                 </h3>
-                <p className="text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
-                  Selecione os incisos da Lei Municipal nº 4.980/2005 (valores de referência
-                  pendentes de validação administrativa oficial). O botão{' '}
-                  <strong>"IA Refinar Texto"</strong> melhora apenas a clareza técnica do seu
-                  relato, cabendo ao fiscal conferir o texto final.
-                </p>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
+                  <li>Na tela inicial (<strong>Painel</strong>), você pode buscar ocorrências por protocolo, endereço, notificado ou fiscal.</li>
+                  <li>Utilize os filtros <strong>Todos</strong>, <strong>Rascunhos</strong> e <strong>Completos</strong> para organizar a lista.</li>
+                  <li>Quando houver um preenchimento interrompido, o app exibe um alerta no topo permitindo <strong>Continuar</strong> ou <strong>Descartar</strong>.</li>
+                  <li>Em cada registro salvo, é possível editar, excluir, baixar/compartilhar o PDF ou abrir o aplicativo de e-mail do dispositivo quando houver e-mail informado.</li>
+                </ul>
               </section>
+
               <section>
                 <h3 className="text-blue-700 dark:text-blue-400 font-bold mb-1.5 flex items-center uppercase tracking-wide text-xs sm:text-sm">
-                  <CheckCircle2 className="w-4 h-4 mr-2" />
-                  4. Rubrica do Notificado, Rascunho e PDF
+                  <CheckCircle2 className="w-4 h-4 mr-2 shrink-0" />
+                  4. Como Registrar uma Ocorrência
                 </h3>
-                <p className="text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
-                  O preenchimento é salvo automaticamente para evitar perdas. O notificado pode
-                  registrar sua <strong>Rubrica do Notificado</strong> diretamente na tela (ciência do
-                  documento) ou o fiscal pode indicar recusa, ausência ou impossibilidade de coleta
-                  sem impedir o salvamento. A assinatura do fiscal permanece obrigatória para
-                  finalizar. A nomenclatura e o procedimento de rubrica estão sujeitos à validação
-                  jurídica do Município.
-                </p>
+                <ul className="list-disc pl-5 space-y-1.5 text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
+                  <li>Escolha <strong>Registro Rápido (Campo)</strong> (tela única) ou <strong>Formulário Completo</strong> (por etapas).</li>
+                  <li><strong>Localização e GPS:</strong> informe o endereço e capture as coordenadas pelo GPS. O app classifica a precisão (<em>boa</em>, <em>moderada</em> ou <em>baixa</em>) e solicita complemento manual quando necessário. O endereço digitado nunca é apagado pelo GPS.</li>
+                  <li><strong>Enquadramento e Resíduos:</strong> selecione os incisos da Lei Municipal nº 4.980/2005 e os tipos de resíduos constatados (ao marcar <strong>Outros</strong>, especifique o resíduo). Os valores exibidos em <code>R$</code> seguem a referência cadastrada e permanecem sujeitos à validação administrativa oficial.</li>
+                  <li><strong>Descrição Objetiva do Fato e IA:</strong> descreva os fatos observados. Se desejar, use <strong>IA Refinar Texto</strong> para melhorar apenas a clareza técnica do relato, sempre conferindo o texto final antes de concluir. Use <strong>Desfazer IA</strong> para retornar ao texto anterior.</li>
+                  <li><strong>Evidências Fotográficas:</strong> capture fotos pela câmera ou importe arquivos. Cada foto aceita legenda descritiva opcional e exibe a origem, a data/hora de anexação e a data/hora de captura quando verificável nos metadados da imagem (<em>&ldquo;Data de captura não confirmada&rdquo;</em> quando indisponível).</li>
+                  <li><strong>Validações:</strong> CPF/CNPJ, placa (padrão antigo ou Mercosul) e e-mail são conferidos quando preenchidos. O salvamento de rascunho não é bloqueado por dados incompletos, e é permitido registrar ocorrência com responsável não identificado.</li>
+                </ul>
+              </section>
+
+              <section>
+                <h3 className="text-blue-700 dark:text-blue-400 font-bold mb-1.5 flex items-center uppercase tracking-wide text-xs sm:text-sm">
+                  <CheckCircle2 className="w-4 h-4 mr-2 shrink-0" />
+                  5. Prazo, Rubrica e Assinatura
+                </h3>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
+                  <li><strong>Prazo para Regularização:</strong> campo opcional definido manualmente pelo fiscal (não pode ser anterior à data da constatação).</li>
+                  <li><strong>Rubrica do Notificado:</strong> pode ser coletada diretamente na tela, ou o fiscal pode registrar recusa, ausência ou impossibilidade sem impedir a conclusão.</li>
+                  <li><strong>Assinatura manuscrita eletrônica do fiscal:</strong> obrigatória para finalizar a ocorrência.</li>
+                </ul>
+              </section>
+
+              <section>
+                <h3 className="text-blue-700 dark:text-blue-400 font-bold mb-1.5 flex items-center uppercase tracking-wide text-xs sm:text-sm">
+                  <CheckCircle2 className="w-4 h-4 mr-2 shrink-0" />
+                  6. Pré-visualização e PDF
+                </h3>
+                <ul className="list-disc pl-5 space-y-1 text-slate-600 dark:text-slate-400 text-sm leading-relaxed">
+                  <li>Clique em <strong>Visualizar Notificação</strong> para conferir o documento em modal dentro do próprio aplicativo, sem perda dos dados preenchidos.</li>
+                  <li>Pré-visualizações e <strong>Rascunhos</strong> exibem a marca d&rsquo;água <strong>&ldquo;RASCUNHO — SEM VALIDADE ADMINISTRATIVA&rdquo;</strong> em todas as páginas.</li>
+                  <li>Ao <strong>Finalizar</strong>, o PDF oficial é gerado sem a marca d&rsquo;água, trazendo exclusivamente os incisos e os tipos de resíduos selecionados.</li>
+                </ul>
               </section>
             </div>
             <div className="p-5 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex justify-end">
