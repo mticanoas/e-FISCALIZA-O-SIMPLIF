@@ -2,7 +2,6 @@ import React from 'react';
 import {
   PlusCircle,
   LayoutDashboard,
-  ShieldCheck,
   HelpCircle,
   Sun,
   Moon,
@@ -44,8 +43,13 @@ export const Layout: React.FC<LayoutProps> = ({
             onClick={onHome}
             className="flex items-center space-x-2.5 text-left min-h-[44px] focus:outline-none"
           >
-            <div className="bg-white p-1.5 rounded-md shrink-0">
-              <ShieldCheck className="text-blue-700 w-7 h-7 sm:w-8 sm:h-8" />
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg overflow-hidden ring-2 ring-white/40 shadow-sm shrink-0 bg-blue-800">
+              <img
+                src="/icon-192.png?v=2"
+                alt="Ícone Fiscalização de Limpeza Urbana – Canoas"
+                className="w-full h-full object-cover"
+                referrerPolicy="no-referrer"
+              />
             </div>
             <div className="hidden sm:block">
               <h1 className="text-base sm:text-lg font-bold leading-none">
