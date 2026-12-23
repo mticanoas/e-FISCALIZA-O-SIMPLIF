@@ -126,6 +126,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
         timestamp: initialData.timestamp || new Date().toISOString(),
         fiscalName: initialData.fiscalName || activeProfile?.name || '',
         fiscalMatricula: initialData.fiscalMatricula || activeProfile?.matricula || '',
+        bci: typeof initialData.bci === 'string' ? initialData.bci.replace(/\D/g, '') : '',
       };
     }
 
@@ -134,6 +135,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
       timestamp: new Date().toISOString(),
       status: InfractionStatus.DRAFT,
       infratorName: '',
+      bci: '',
       infratorDoc: '',
       infratorAddress: '',
       infratorPhone: '',
@@ -399,6 +401,12 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
         return {
           ...prev,
           vehiclePlate: value.toUpperCase(),
+        };
+      }
+      if (name === 'bci') {
+        return {
+          ...prev,
+          bci: value.replace(/\D/g, ''),
         };
       }
       return {
@@ -748,6 +756,7 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
       timestamp: formData.timestamp || new Date().toISOString(),
       status,
       infratorName: formData.infratorName?.trim() || '',
+      bci: typeof formData.bci === 'string' ? formData.bci.replace(/\D/g, '') : '',
       infratorDoc: formData.infratorDoc?.trim() || '',
       infratorAddress: formData.infratorAddress?.trim() || '',
       infratorPhone: formData.infratorPhone?.trim() || '',
@@ -1525,8 +1534,8 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
         </div>
       </label>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="space-y-1.5">
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+        <div className="space-y-1.5 sm:col-span-8">
           <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
             Nome / Razão Social
           </label>
@@ -1538,23 +1547,44 @@ export const InfractionForm: React.FC<InfractionFormProps> = ({
             placeholder="Nome completo ou Razão Social (se identificado)"
           />
         </div>
-        <div className="space-y-1.5">
-          <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
-            CPF / CNPJ
+        <div className="space-y-1.5 sm:col-span-4">
+          <label
+            htmlFor="field-bci"
+            className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide"
+          >
+            BCI
           </label>
           <input
-            name="infratorDoc"
-            value={formData.infratorDoc || ''}
+            id="field-bci"
+            name="bci"
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            autoComplete="off"
+            value={formData.bci || ''}
             onChange={handleChange}
             className={inputBaseClass}
-            placeholder="000.000.000-00 ou 00.000.000/0000-00"
+            placeholder="Somente números"
           />
-          {!cpfCnpjValidation.valid && (
-            <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
-              {cpfCnpjValidation.error}
-            </p>
-          )}
         </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide">
+          CPF / CNPJ
+        </label>
+        <input
+          name="infratorDoc"
+          value={formData.infratorDoc || ''}
+          onChange={handleChange}
+          className={inputBaseClass}
+          placeholder="000.000.000-00 ou 00.000.000/0000-00"
+        />
+        {!cpfCnpjValidation.valid && (
+          <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+            {cpfCnpjValidation.error}
+          </p>
+        )}
       </div>
 
       <div className="space-y-1.5">

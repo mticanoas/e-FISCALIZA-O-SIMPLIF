@@ -62,6 +62,7 @@ function normalizeRecord(raw: unknown): InfractionRecord | null {
     timestamp: r.timestamp || new Date().toISOString(),
     status: r.status || ('Rascunho' as InfractionRecord['status']),
     infratorName: r.infratorName || '',
+    bci: typeof r.bci === 'string' ? r.bci.replace(/\D/g, '') : '',
     infratorDoc: r.infratorDoc || '',
     infratorAddress: r.infratorAddress || '',
     infratorPhone: r.infratorPhone || '',

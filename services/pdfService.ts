@@ -252,7 +252,56 @@ function buildOfficialPDFDocument(
     ? 'Não identificado no ato da fiscalização'
     : 'Não informado';
 
-  drawTableLine('Nome / Razão Social', record.infratorName || unidentifiedNote);
+  {
+    const nameLabelWidth = 42;
+    const bciLabelWidth = 14;
+    const bciValueWidth = 38;
+    const nameValueWidth = contentWidth - nameLabelWidth - bciLabelWidth - bciValueWidth;
+    const nameValue = record.infratorName || unidentifiedNote;
+    const bciValue = typeof record.bci === 'string' ? record.bci.replace(/\D/g, '') : '';
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    const wrappedName = doc.splitTextToSize(nameValue || 'Não informado', nameValueWidth - 4);
+    const wrappedBci = bciValue ? doc.splitTextToSize(bciValue, bciValueWidth - 3) : [];
+    const maxLines = Math.max(1, wrappedName.length, wrappedBci.length);
+    const lineHeight = 3.7;
+    const rowHeight = Math.max(6.4, maxLines * lineHeight + 2.6);
+
+    ensureSpace(rowHeight + 0.5);
+
+    doc.setDrawColor(180, 190, 200);
+    doc.setTextColor(0, 0, 0);
+
+    // Coluna Nome / Razão Social
+    doc.rect(margin, y, nameLabelWidth, rowHeight);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text('Nome / Razão Social', margin + 2, y + 4.3);
+
+    doc.rect(margin + nameLabelWidth, y, nameValueWidth, rowHeight);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    wrappedName.forEach((line: string, idx: number) => {
+      doc.text(line, margin + nameLabelWidth + 2, y + 4.3 + idx * lineHeight);
+    });
+
+    // Coluna BCI (vazia se não informado)
+    const bciX = margin + nameLabelWidth + nameValueWidth;
+    doc.rect(bciX, y, bciLabelWidth, rowHeight);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text('BCI', bciX + 2, y + 4.3);
+
+    doc.rect(bciX + bciLabelWidth, y, bciValueWidth, rowHeight);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    wrappedBci.forEach((line: string, idx: number) => {
+      doc.text(line, bciX + bciLabelWidth + 2, y + 4.3 + idx * lineHeight);
+    });
+
+    y += rowHeight;
+  }
   drawTableLine('CPF / CNPJ', record.infratorDoc || unidentifiedNote);
   drawTableLine('Endereço', record.infratorAddress || unidentifiedNote);
   const contactText = [record.infratorEmail, record.infratorPhone].filter(Boolean).join(' / ');

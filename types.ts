@@ -87,6 +87,7 @@ export interface InfractionRecord {
   
   // Infrator
   infratorName: string;
+  bci?: string; // Número do BCI (somente dígitos, armazenado como string preservando zeros à esquerda)
   infratorDoc: string; // CPF or CNPJ
   infratorAddress: string;
   infratorPhone: string;
